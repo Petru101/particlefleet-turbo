@@ -162,7 +162,9 @@ cloud-synced Documents).
   Steam's console-linux.txt says "wine client error:<tid>: write/read: Bad file descriptor" (a thread lost its pipe to
   wineserver and died). Not the mod: on 11-19 Need for Speed (umu, no mod) froze the same way right after; not Steam's
   overlay (not loaded since launch option `LD_PRELOAD="" WINEDLLOVERRIDES="winhttp=n,b" %command%`). They started with
-  kernel 7.3.4-ogc6.1 (booted 11-17 00:25; none on 7.3.3 in ~20 sessions); unproven. Pending fix: the staged Bazzite
+  kernel 7.3.4-ogc6.1 (booted 11-17 00:25; none on 7.3.3 in ~20 sessions); unproven. Both games are 32-bit (int 0x80
+  path; the failed calls' fd/buffer/count look scrambled), but a 32-bit pipe read/write stress under 1M signals showed no
+  errors (single-threaded; Wine is multi-threaded). Pending fix: the staged Bazzite
   update has 7.3.4-ogc8.1. To inspect a frozen game: host-spawn `eu-stack -p <pid>` (the container can't ptrace into
   Steam's sandbox). Steam overlay is also off globally (`EnableGameOverlay 0`, backup `localconfig.vdf.before-overlay-off`).
   `Process.PrivateMemorySize64` returns 0 under Wine: the profiler reports only the managed heap.
