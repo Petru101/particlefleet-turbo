@@ -28,6 +28,8 @@ namespace ParticleFleetTurbo
         private ConfigEntry<bool> skipDialogue;
         internal static BepInEx.Logging.ManualLogSource Log;
         private ConfigEntry<bool> showRangeCircles;
+        private ConfigEntry<int> collectPickupsAtTick;
+        private ConfigEntry<int> fakePickupEveryTicks;
         private ConfigEntry<string> autoRunSave;
         private ConfigEntry<string> dataDir;
         private bool autoRunStarted;
@@ -49,6 +51,8 @@ namespace ParticleFleetTurbo
             selfTestOrder = Config.Bind("SelfTest", "Order", "off,off,on", "Turbo state of each self-test run, in order (off vs off shows the game's own run-to-run variation).");
             verifyFastPaths = Config.Bind("SelfTest", "VerifyFastPaths", false, "Developer tool: also run the engine's own code next to each fast path and count calls where the results differ (slow).");
             showRangeCircles = Config.Bind("SelfTest", "ShowRangeCircles", false, "Developer tool: keep every ship's range circles visible during self-test runs, as if selected (hidden circles aren't rebuilt).");
+            collectPickupsAtTick = Config.Bind("SelfTest", "CollectPickupsAtTick", 0, "Developer tool: at this tick of each self-test run, collect every pickup on the map (0 = never).");
+            fakePickupEveryTicks = Config.Bind("SelfTest", "FakePickupEveryTicks", 0, "Developer tool: every this many ticks of a self-test run, do what collecting a pickup does: dialogue, effect, sound, event (0 = never).");
             autoRunSave = Config.Bind("SelfTest", "AutoRunSave", "",
                 "Developer tool: path of a save to self-test automatically from the main menu; the game quits when done.");
             dataDir = Config.Bind("SelfTest", "DataDir", "",
@@ -96,6 +100,8 @@ namespace ParticleFleetTurbo
             CircleOverlapPatch.Verify = verifyFastPaths.Value;
             HullTextureCachePatch.Verify = verifyFastPaths.Value;
             SelfTest.ShowRangeCircles = showRangeCircles.Value;
+            SelfTest.CollectPickupsAtTick = collectPickupsAtTick.Value;
+            SelfTest.FakePickupEveryTicks = fakePickupEveryTicks.Value;
             SkipDialoguePatch.Enabled = skipDialogue.Value;
             var harmony = new Harmony("petru.particlefleet.turbo");
             harmony.PatchAll(typeof(Plugin).Assembly);

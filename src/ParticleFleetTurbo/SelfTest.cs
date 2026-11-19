@@ -85,6 +85,11 @@ namespace ParticleFleetTurbo
         /// <summary>Turbo state of each run, e.g. "off,off,on".</summary>
         public static string Order = "off,off,on";
         public static bool ShowRangeCircles;
+        /// <summary>Developer tool: at this tick of each run, collect every pickup on the map (0 = never).</summary>
+        public static int CollectPickupsAtTick;
+        /// <summary>Developer tool: every this many ticks, do what collecting a pickup does (dialogue, effect, sound, event).</summary>
+        public static int FakePickupEveryTicks;
+        private static int fakePickups;
 
         private static void Begin(bool brokenCacheRun)
         {
@@ -96,6 +101,38 @@ namespace ParticleFleetTurbo
                 Runs.Enqueue(new Run { Turbo = true, BrokenCache = true });
             runIndex = 0;
             NextRun();
+        }
+
+        private static void CollectPickups()
+        {
+            int n = 0;
+            foreach (var type in new[] { typeof(ShipPickup), typeof(InfoPickup), typeof(OmniPickup), typeof(AmpGem), typeof(Pickup) })
+            {
+                var collected = HarmonyLib.AccessTools.Method(type, "Collected");
+                foreach (UnityEngine.Object unit in UnityEngine.Object.FindObjectsOfType(type))
+                {
+                    log.LogInfo($"Self-test: collecting {type.Name} {unit.name}");
+                    collected.Invoke(unit, null);
+                    n++;
+                }
+            }
+            log.LogInfo($"Self-test: collected {n} pickups");
+        }
+
+        private static void FakePickup(GameSpace game)
+        {
+            var names = new System.Collections.Generic.List<string>();
+            foreach (string name in game.conversationsManager.GetConversations().Keys)
+                if (name != "MISSION_START" && name != "MISSION_END")
+                    names.Add(name);
+            var pos = new UnityEngine.Vector3(GameSpace.GAMESPACE_WIDTH / 2f, GameSpace.GAMESPACE_HEIGHT / 2f, 0f);
+            if (names.Count > 0)
+                game.conversationsManager.ShowConversation(names[fakePickups % names.Count], singleMode: false, 2f, 8f);
+            game.TKpickupObjectPool.GetObject(pos);
+            AudioController.Play("Pickup");
+            GameEventManager.instance.AddEventAtPixel(GameEventManager.EVENT_TYPE.GOOD, "TEST PICKUP " + fakePickups, pos);
+            if (++fakePickups % 100 == 0)
+                log.LogInfo($"Self-test: {fakePickups} fake pickups");
         }
 
         private static string SnapshotPath => Path.Combine(dir, "snapshot.pf1");
@@ -156,6 +193,10 @@ namespace ParticleFleetTurbo
                         foreach (CommandModule ship in game.commandModules)
                             ship.moduleRangeIndicators.Show();
                     }
+                    if (CollectPickupsAtTick > 0 && game.updateCount - startCount == CollectPickupsAtTick)
+                        CollectPickups();
+                    if (FakePickupEveryTicks > 0 && game.updateCount > startCount && (game.updateCount - startCount) % FakePickupEveryTicks == 0)
+                        FakePickup(game);
                     if (game.updateCount - startCount < ticks)
                         return;
                     game.paused = true;

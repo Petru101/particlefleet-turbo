@@ -158,16 +158,13 @@ cloud-synced Documents).
   timeline from High Tide's PipeWire log, `~/Projects/high-tide-test/logs/`, JOIN/LEAVE ParticleFleet.exe).
   Freezes at 18:36 that day and at 02:00 on 10-17 were a Steam client overlay bug (alt-tab wedges
   gameoverlayui; ValveSoftware/steam-for-linux#13682), not the mod. Workaround: overlay off for the game.
-  A freeze on 11-17 (game still running, every thread idle in a wait, mod's last report normal) came with
-  "wine client error:4e0: read: Bad file descriptor" in Steam's console-linux.txt at the moment it stopped: a game
-  thread lost its pipe to wineserver and died. Steam's `gameoverlayrenderer.so` is preloaded into the game even with
-  the overlay off for it (`OverlayAppEnable 0`) and exports `read` and `close`, which Wine's server reads go through
-  (seen on the main thread's stack). Likely cause, not proven; Ferret was attached too. To inspect a frozen game:
-  host-spawn `eu-stack -p <pid>` / `gdb -p` (the container can't ptrace into Steam's sandbox; the host can).
-  The Steam overlay is off globally (`"EnableGameOverlay" "0"` in localconfig.vdf's `"system"` block, backup
-  `localconfig.vdf.before-overlay-off`), but Steam preloads `gameoverlayrenderer.so` into games even so. The game's
-  launch option is `LD_PRELOAD="" WINEDLLOVERRIDES="winhttp=n,b" %command%` (backup `localconfig.vdf.before-ldpreload`):
-  checked on a Steam launch, 0 overlay mappings in `/proc/<pid>/maps`, the mod loads. The overlay was the only preload.
+  Freezes since 11-17 (game still running, every thread idle in a wait, no crash report): at the moment it stops,
+  Steam's console-linux.txt says "wine client error:<tid>: write/read: Bad file descriptor" (a thread lost its pipe to
+  wineserver and died). Not the mod: on 11-19 Need for Speed (umu, no mod) froze the same way right after; not Steam's
+  overlay (not loaded since launch option `LD_PRELOAD="" WINEDLLOVERRIDES="winhttp=n,b" %command%`). They started with
+  kernel 7.3.4-ogc6.1 (booted 11-17 00:25; none on 7.3.3 in ~20 sessions); unproven. Pending fix: the staged Bazzite
+  update has 7.3.4-ogc8.1. To inspect a frozen game: host-spawn `eu-stack -p <pid>` (the container can't ptrace into
+  Steam's sandbox). Steam overlay is also off globally (`EnableGameOverlay 0`, backup `localconfig.vdf.before-overlay-off`).
   `Process.PrivateMemorySize64` returns 0 under Wine: the profiler reports only the managed heap.
 - Hidden test copy: `/run/media/Petru/Games/pf-test/` holds reflinked copies of the game (`game/`, with
   `steam_appid.txt`), its prefix (`prefix/`) and data (`data/`, used via `DataDir`). `bin/start.sh [game dir]` (run on the
