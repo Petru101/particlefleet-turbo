@@ -39,9 +39,14 @@ Engine:
   Rebuilding a visible one took about 130 ms on a big ship, twice each time it gained or lost a module; a faster
   overlap check brings that to about 20 ms and draws the same circles.
 - **Land omni target searches.** Every omni looks for something to build, shoot or repair every tick and usually
-  finds nothing. The searches for structures and mire now skip empty map blocks without a function call per
-  block, and the search for land units under construction first does a quick check whether any cell in range
-  could qualify. Both find exactly what the engine would.
+  finds nothing. The searches for structures and mire now start next to the omni and stop as soon as nothing nearer
+  is possible, and a search for finished structures skips areas that only hold unfinished ones. Omnis with no enemy
+  unit in range, or no land unit to build, skip those checks. All find exactly what the engine would.
+- **Lightning.** The game redrew the lightning around stunners every frame, even while paused, throwing away up to
+  about 900 KB of temporary data a frame on a map full of them: a freeze every few seconds, in the pause screen too.
+  Lightning is now redrawn only when it changes, with cheaper maths.
+- **Plasma decay.** Enemy particles in plasma made the game rewrite the plasma's colour every tick even when it stayed
+  the same. Now it is written only when it changes.
 
 - **Tiny freezes from garbage collection.** Each tick the game threw away about 500 KB of temporary data on a map
   with big ships: an array per hull cell to check for ship collisions, a helper object per running effect, and scan
@@ -74,6 +79,8 @@ Results:
   Over 60 seconds of game: 9 garbage collections → 0, average frame 35.2 ms → 33.6 ms.
 - Exchange map #743 (8 ship spawners building big custom ships): freezes of 150-680 ms several times every 10 seconds
   are gone; over 30 seconds of game, frames over 50 ms 26 → 2.
+- Exchange map #2013 (166 land omnis, 128 stunners, 6,000 particles): frame time 73 ms with 0.7.0, 59 ms now (varies
+  with what else the computer is doing). Still well below full speed; most of what is left is particles and drawing.
 
 ## Installing
 
@@ -104,6 +111,8 @@ differences, as a check that the test can catch stale results. `tests/make_stres
 `tests/TurboStress.prpl` into a save: a script that renames networks, adds script instances, destroys units and
 mutates list values every tick while querying `GetCoresWithVar`. `SelfTest.VerifyFastPaths = true` also runs the
 engine's own searches next to the fast ones on every call and reports how many results differed.
+`SelfTest.Trial = true` switches the newest fast paths on and off at random every tick, and `tools/trial.py` works out
+from the run's frame log what each one saves.
 
 `Profiler.SectionTiming = true` (read at startup) splits the engine's own frame time by call site in the profiler
 report (`Profiler.SectionMethods` picks the methods), and `Profiler.TimedMethods` times listed methods from start

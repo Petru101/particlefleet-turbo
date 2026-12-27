@@ -163,22 +163,83 @@ namespace ParticleFleetTurbo
 
     /// <summary>
     /// Struc.GetNearestStruc and Land.GetNearestCoveredLand walk every 3x3 block in range (841 at the omni shot range)
-    /// and call a per-block method that returns at once for an empty block. Same walk, but the empty check is inline
-    /// and only occupied blocks call the engine's per-block search, so the result (first nearest in walk order) is
-    /// unchanged.
+    /// and every cell of the occupied ones, and keep the first nearest cell in walk order. This goes through the blocks
+    /// in rings from the start outwards and stops once a ring can't hold anything nearer, breaking ties by the engine's
+    /// walk order (<see cref="NearestCell"/>). On map #2013 a side has 177,000 unbuilt structure cells, so every block
+    /// in range is occupied and the nearest one is next to the omni.
     /// </summary>
     internal static class BlockSearchPatches
     {
         public static long Calls, Mismatches;
 
+        /// <summary>
+        /// Nearest cell in range whose value lies in [min, max] and that nothing targets yet, or -1, -1.
+        /// <paramref name="blocks"/> is zero for 3x3 blocks without any such cell.
+        /// </summary>
+        private static void NearestCell(int[] cells, int[] blocks, HashSet<object>[] targeting, int min, int max,
+            int startX, int startY, int R, out int X, out int Y)
+        {
+            X = Y = -1;
+            int size = GameSpace.LARGEGRID_CELLSIZE;
+            int n = R / size, bx = startX / size, by = startY / size;
+            int bw = GameSpace.LARGEGRID_WIDTH, bh = GameSpace.LARGEGRID_HEIGHT;
+            int w = GameSpace.GRID_WIDTH, h = GameSpace.GRID_HEIGHT;
+            int limit = R * R, best = int.MaxValue, bestRank = 0;
+            for (int ring = 0; ring <= n; ring++)
+            {
+                // Closest any cell of this ring can be: the start sits up to size - 1 cells into its own block.
+                int gap = ring * size - (size - 1);
+                if (gap > 0 && gap * gap > best)
+                    break;
+                for (int j = -ring; j <= ring; j++)
+                {
+                    int ly = by + j;
+                    if (ly < 0 || ly >= bh)
+                        continue;
+                    int step = j == -ring || j == ring || ring == 0 ? 1 : 2 * ring;
+                    for (int i = -ring; i <= ring; i += step)
+                    {
+                        int lx = bx + i;
+                        if (lx < 0 || lx >= bw || blocks[lx + ly * bw] == 0)
+                            continue;
+                        for (int cy = 0; cy < size; cy++)
+                        {
+                            int y = ly * size + cy;
+                            if (y >= h)
+                                break;
+                            int dy = y - startY;
+                            for (int cx = 0; cx < size; cx++)
+                            {
+                                int x = lx * size + cx;
+                                if (x >= w)
+                                    break;
+                                int dx = x - startX;
+                                int d = dx * dx + dy * dy;
+                                if (d > limit || d > best)
+                                    continue;
+                                int value = cells[x + y * w];
+                                if (value < min || value > max)
+                                    continue;
+                                int rank = ((lx + ly * bw) * size + cy) * size + cx;
+                                if (d == best && rank > bestRank)
+                                    continue;
+                                HashSet<object> targets = targeting[x + y * w];
+                                if (targets != null && targets.Count != 0)
+                                    continue;
+                                best = d;
+                                bestRank = rank;
+                                X = x;
+                                Y = y;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         [HarmonyPatch(typeof(Struc), nameof(Struc.GetNearestStruc))]
         internal static class StrucPatch
         {
-            [HarmonyReversePatch]
-            [HarmonyPatch(typeof(Struc), "GetNearestStrucLarge")]
-            private static void Block(Struc instance, int lcx, int lcy, int startX, int startY, int R, bool built, ref int closestD2, ref int X, ref int Y) =>
-                throw new System.NotImplementedException();
-
             [HarmonyReversePatch]
             [HarmonyPatch(typeof(Struc), nameof(Struc.GetNearestStruc))]
             private static void Original(Struc instance, int startX, int startY, int R, bool built, out int X, out int Y) =>
@@ -189,28 +250,8 @@ namespace ParticleFleetTurbo
                 X = Y = -1;
                 if (!Turbo.Enabled)
                     return true;
-                int[] large = __instance.strucBuiltLargeData;
-                int closest = int.MaxValue, x = int.MaxValue, y = int.MaxValue;
-                int n = R / GameSpace.LARGEGRID_CELLSIZE;
-                int bx = startX / GameSpace.LARGEGRID_CELLSIZE, by = startY / GameSpace.LARGEGRID_CELLSIZE;
-                int w = GameSpace.LARGEGRID_WIDTH, h = GameSpace.LARGEGRID_HEIGHT;
-                for (int i = -n; i <= n; i++)
-                {
-                    int ly = by + i;
-                    if (ly < 0 || ly >= h)
-                        continue;
-                    for (int j = -n; j <= n; j++)
-                    {
-                        int lx = bx + j;
-                        if (lx >= 0 && lx < w && large[lx + ly * w] != 0)
-                            Block(__instance, lx, ly, startX, startY, R, built, ref closest, ref x, ref y);
-                    }
-                }
-                if (x != int.MaxValue)
-                {
-                    X = x;
-                    Y = y;
-                }
+                NearestCell(__instance.strucData, built && Trial.BuiltBlocks ? BuiltBlocks.For(__instance) : __instance.strucBuiltLargeData, __instance.targetingStruc,
+                    built ? 1001 : 1, built ? int.MaxValue : 1000, startX, startY, R, out X, out Y);
                 if (SpaceModuleTargetPatch.Verify)
                 {
                     Original(__instance, startX, startY, R, built, out int ox, out int oy);
@@ -222,14 +263,65 @@ namespace ParticleFleetTurbo
             }
         }
 
+        /// <summary>
+        /// Built cells per 3x3 block for each side. The engine's own block counts include unbuilt cells, so a search for
+        /// built ones went through every cell of an unbuilt area. Only Struc writes its cells: SetStruc one at a time
+        /// (followed here), the rest wholesale (counted again).
+        /// </summary>
+        private class BuiltBlocks
+        {
+            private static readonly BuiltBlocks Red = new BuiltBlocks(), Blue = new BuiltBlocks();
+
+            private int[] cells, counts;
+
+            private static int Block(int x, int y) => x / GameSpace.LARGEGRID_CELLSIZE + y / GameSpace.LARGEGRID_CELLSIZE * GameSpace.LARGEGRID_WIDTH;
+
+            public static int[] For(Struc struc)
+            {
+                BuiltBlocks b = struc.red ? Red : Blue;
+                if (b.cells != struc.strucData)
+                {
+                    b.cells = struc.strucData;
+                    b.counts = new int[GameSpace.LARGEGRID_WIDTH * GameSpace.LARGEGRID_HEIGHT];
+                    for (int i = 0; i < b.cells.Length; i++)
+                    {
+                        if (b.cells[i] > 1000)
+                            b.counts[Block(i % GameSpace.GRID_WIDTH, i / GameSpace.GRID_WIDTH)]++;
+                    }
+                }
+                return b.counts;
+            }
+
+            [HarmonyPatch(typeof(Struc), nameof(Struc.SetStruc))]
+            internal static class SetStrucPatch
+            {
+                private static void Prefix(Struc __instance, int cellX, int cellY, out bool __state) => __state = __instance.GetStruc(cellX, cellY) > 1000;
+
+                private static void Postfix(Struc __instance, int cellX, int cellY, bool __state)
+                {
+                    BuiltBlocks b = __instance.red ? Red : Blue;
+                    bool built = __instance.GetStruc(cellX, cellY) > 1000;
+                    if (built != __state && b.cells == __instance.strucData)
+                        b.counts[Block(cellX, cellY)] += built ? 1 : -1;
+                }
+            }
+
+            [HarmonyPatch(typeof(Struc), nameof(Struc.SetStrucData))]
+            internal static class SetStrucDataPatch
+            {
+                private static void Postfix(Struc __instance) => (__instance.red ? Red : Blue).cells = null;
+            }
+
+            [HarmonyPatch(typeof(Struc), nameof(Struc.ClearBuiltStruc))]
+            internal static class ClearBuiltStrucPatch
+            {
+                private static void Postfix(Struc __instance) => (__instance.red ? Red : Blue).cells = null;
+            }
+        }
+
         [HarmonyPatch(typeof(Land), nameof(Land.GetNearestCoveredLand))]
         internal static class CoveredLandPatch
         {
-            [HarmonyReversePatch]
-            [HarmonyPatch(typeof(Land), "GetNearestCoveredLandLarge")]
-            private static void Block(Land instance, int lcx, int lcy, bool enemy, int startX, int startY, int R, int baseLand, ref int closestD2, ref int X, ref int Y) =>
-                throw new System.NotImplementedException();
-
             [HarmonyReversePatch]
             [HarmonyPatch(typeof(Land), nameof(Land.GetNearestCoveredLand))]
             private static void Original(Land instance, bool enemy, int startX, int startY, int R, int baseLand, out int X, out int Y) =>
@@ -240,28 +332,8 @@ namespace ParticleFleetTurbo
                 X = Y = -1;
                 if (!Turbo.Enabled)
                     return true;
-                int[] large = enemy ? __instance.landCoveredBlueLargeData : __instance.landCoveredRedLargeData;
-                int closest = int.MaxValue, x = int.MaxValue, y = int.MaxValue;
-                int n = R / GameSpace.LARGEGRID_CELLSIZE;
-                int bx = startX / GameSpace.LARGEGRID_CELLSIZE, by = startY / GameSpace.LARGEGRID_CELLSIZE;
-                int w = GameSpace.LARGEGRID_WIDTH, h = GameSpace.LARGEGRID_HEIGHT;
-                for (int i = -n; i <= n; i++)
-                {
-                    int ly = by + i;
-                    if (ly < 0 || ly >= h)
-                        continue;
-                    for (int j = -n; j <= n; j++)
-                    {
-                        int lx = bx + j;
-                        if (lx >= 0 && lx < w && large[lx + ly * w] != 0)
-                            Block(__instance, lx, ly, enemy, startX, startY, R, baseLand, ref closest, ref x, ref y);
-                    }
-                }
-                if (x != int.MaxValue)
-                {
-                    X = x;
-                    Y = y;
-                }
+                NearestCell(__instance.landCoveredData, enemy ? __instance.landCoveredBlueLargeData : __instance.landCoveredRedLargeData,
+                    __instance.targetingLand, enemy ? int.MinValue : 1, enemy ? -1 : int.MaxValue, startX, startY, R, out X, out Y);
                 if (SpaceModuleTargetPatch.Verify)
                 {
                     Original(__instance, enemy, startX, startY, R, baseLand, out int ox, out int oy);
@@ -271,6 +343,51 @@ namespace ParticleFleetTurbo
                 }
                 return false;
             }
+        }
+    }
+
+    /// <summary>
+    /// LatheWeapon.FireAtUnit asks Unity for both positions (eight native calls) for every enemy lathe target on the
+    /// map. Same distance check with each position read once; the engine's method runs only when something is in range
+    /// (otherwise it returns false without doing anything).
+    /// </summary>
+    [HarmonyPatch(typeof(LatheWeapon), "FireAtUnit")]
+    internal static class LatheUnitPatch
+    {
+        public static long Skipped, Mismatches;
+
+        private static bool Prefix(LatheWeapon __instance, ref bool __state)
+        {
+            __state = false;
+            if (!Turbo.Enabled || !Trial.LatheUnits || AnyInRange(__instance))
+                return true;
+            Skipped++;
+            __state = true;
+            return SpaceModuleTargetPatch.Verify;
+        }
+
+        private static void Postfix(bool __result, bool __state)
+        {
+            if (__state && __result)
+                Mismatches++;
+        }
+
+        private static bool AnyInRange(LatheWeapon lathe)
+        {
+            float range = lathe.FIRE_DIST_CELL * GameSpace.GRID_SIZE;
+            float range2 = range * range;
+            Vector3 from = lathe.transform.position;
+            bool enemy = lathe.enemy;
+            foreach (UnitManager target in GameSpace.instance.latheTargets)
+            {
+                if (target.enemy == enemy)
+                    continue;
+                Vector3 to = target.transform.position;
+                float dx = from.x - to.x, dy = from.y - to.y;
+                if (dx * dx + dy * dy <= range2)
+                    return true;
+            }
+            return false;
         }
     }
 
@@ -314,6 +431,18 @@ namespace ParticleFleetTurbo
             int cx = lathe.cellX, cy = lathe.cellY;
             int r = lathe.FIRE_DIST_CELL, r2 = r * r;
             bool enemy = lathe.enemy;
+            // Usually no land unit on the whole map is under construction.
+            bool any = false;
+            foreach (LandUnitManager unit in GameSpace.instance.landUnits)
+            {
+                if (unit.isBuilding && unit.enemy == enemy && unit.latheCanBuild)
+                {
+                    any = true;
+                    break;
+                }
+            }
+            if (!any && Trial.LatheUnits)
+                return false;
             int y0 = System.Math.Max(cy - r, 0), y1 = System.Math.Min(cy + r, h - 1);
             int x0 = System.Math.Max(cx - r, 0), x1 = System.Math.Min(cx + r, w - 1);
             for (int y = y0; y <= y1; y++)
@@ -564,6 +693,19 @@ namespace ParticleFleetTurbo
                 changed.Colors = true;
         }
 
+        /// <summary>Developer check: writes the quad and says whether that changed it.</summary>
+        public static bool WouldChange(PlasmaSubmesh submesh, int i, int j, int terrain, int decay)
+        {
+            Changed changed = For(submesh);
+            bool vs = changed.Vs, colors = changed.Colors;
+            changed.Vs = changed.Colors = false;
+            submesh.SetQuadNEW(i, j, terrain, decay);
+            bool any = changed.Vs || changed.Colors;
+            changed.Vs |= vs;
+            changed.Colors |= colors;
+            return any;
+        }
+
         private static bool Same(Vector3 a, Vector3 b) => a.x == b.x && a.y == b.y && a.z == b.z;
         private static bool Same(Color32 a, Color32 b) => a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
 
@@ -606,6 +748,38 @@ namespace ParticleFleetTurbo
                 __instance.dirty = false;
                 return false;
             }
+        }
+    }
+
+    /// <summary>
+    /// Enemy particles in plasma add 1 to their cell's decay every tick, and each time the engine writes the cell's quad
+    /// again (1400 a frame on map #2013). The quad depends only on the plasma type and on whether the decay reached its
+    /// limit, so below or above the limit only the number is stored.
+    /// </summary>
+    [HarmonyPatch(typeof(Plasma), nameof(Plasma.SetTerrainDecay))]
+    internal static class PlasmaDecayPatch
+    {
+        public static long Skipped, Mismatches;
+
+        private static readonly AccessTools.FieldRef<Plasma, PlasmaSubmesh[]> Submeshes = AccessTools.FieldRefAccess<Plasma, PlasmaSubmesh[]>("submeshes");
+
+        private static bool Prefix(Plasma __instance, int cellX, int cellY, int td)
+        {
+            if (!Turbo.Enabled || !Trial.PlasmaDecay || cellX < 0 || cellY < 0 || cellX >= GameSpace.GRID_WIDTH || cellY >= GameSpace.GRID_HEIGHT)
+                return true;
+            int cell = cellX + cellY * GameSpace.GRID_WIDTH;
+            int old = __instance.terrainDecayData[cell];
+            int limit = __instance.terrainData[cell] > 10 ? __instance.RED_DECAY_MAX : __instance.BLUE_DECAY_MAX;
+            if (old >= limit != td >= limit)
+                return true;
+            __instance.terrainDecayData[cell] = td;
+            if (SpaceModuleTargetPatch.Verify)
+            {
+                Skipped++;
+                if (PlasmaSubmeshUploads.WouldChange(Submeshes(__instance)[cellX / 126 + cellY / 126 * 4], cellX % 126, cellY % 126, __instance.terrainData[cell], td))
+                    Mismatches++;
+            }
+            return false;
         }
     }
 }

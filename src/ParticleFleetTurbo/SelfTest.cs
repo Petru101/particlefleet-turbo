@@ -184,6 +184,7 @@ namespace ParticleFleetTurbo
                     state = State.Running;
                     break;
                 case State.Running:
+                    Trial.Next();
                     // A save made after winning shows the results panel (paused) again; continue the way the player did.
                     MissionCompletePanel results = game.gameControls.missionCompletePanel;
                     if (results != null && results.gameObject.activeSelf)
@@ -199,6 +200,7 @@ namespace ParticleFleetTurbo
                         FakePickup(game);
                     if (game.updateCount - startCount < ticks)
                         return;
+                    Trial.Set(Trial.All);
                     game.paused = true;
                     string label = Turbo.Enabled ? (CoresWithVarCache.BreakInvalidation ? "on-brokencache" : "on") : "off";
                     string path = Path.Combine(dir, $"run{runIndex}-turbo-{label}.pf1");
@@ -208,6 +210,9 @@ namespace ParticleFleetTurbo
                                     (SpaceModuleTargetPatch.Verify ? $", target search verified {SpaceModuleTargetPatch.Calls} calls, {SpaceModuleTargetPatch.Mismatches} mismatches" +
                                      $", block searches {BlockSearchPatches.Calls} calls, {BlockSearchPatches.Mismatches} mismatches" +
                                      $", lathe land unit skips {LatheLandUnitPatch.Skipped}, {LatheLandUnitPatch.Mismatches} mismatches" +
+                                     $", lathe unit skips {LatheUnitPatch.Skipped}, {LatheUnitPatch.Mismatches} mismatches" +
+                                     $", plasma quads skipped {PlasmaDecayPatch.Skipped}, {PlasmaDecayPatch.Mismatches} mismatches" +
+                                     $", lightning segments {LightningPatches.Calls}, largest difference {LightningPatches.MaxError:G3}" +
                                      $", attraction fields {AttractionFieldPatch.Calls} calls, {AttractionFieldPatch.Mismatches} mismatches" +
                                      $", circle overlaps {CircleOverlapPatch.Calls} calls, {CircleOverlapPatch.Mismatches} mismatches" +
                                      $", hull textures {HullTextureCachePatch.Hits} reused, {HullTextureCachePatch.Misses} painted, {HullTextureCachePatch.Mismatches} mismatches" : "");

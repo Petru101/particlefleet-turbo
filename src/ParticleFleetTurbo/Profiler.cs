@@ -44,6 +44,7 @@ namespace ParticleFleetTurbo
         private static float longFrameSeconds;
         private static double lastUpdateMs;
         private static int lastGcCount;
+        private static int lastTrialMask;
 
         /// <summary>Developer check: per-frame log (frame ms, previous frame's update ms, GCs since), written by the self-test.</summary>
         public static StringBuilder FrameLog;
@@ -117,8 +118,9 @@ namespace ParticleFleetTurbo
                         gc - lastGcCount, GC.GetTotalMemory(false) >> 20));
             }
             if (FrameLog != null)
-                FrameLog.AppendFormat("{0:F2}\t{1:F2}\t{2}\n", unscaledDeltaTime * 1000, lastUpdateMs, gc - lastGcCount);
+                FrameLog.AppendFormat("{0:F2}\t{1:F2}\t{2}\t{3}\n", unscaledDeltaTime * 1000, lastUpdateMs, gc - lastGcCount, lastTrialMask);
             lastGcCount = gc;
+            lastTrialMask = Trial.Mask;
             lastUpdateMs = ticks * MsPerTick;
         }
 

@@ -25,7 +25,9 @@ namespace ParticleFleetTurbo
         public static void Time(Harmony harmony, MethodBase method)
         {
             Stats[method] = new Stat();
-            harmony.Patch(method, prefix: new HarmonyMethod(typeof(MethodTimer), nameof(Prefix)), postfix: new HarmonyMethod(typeof(MethodTimer), nameof(Postfix)));
+            // Outermost, or a fast path that replaces the method (a prefix returning false) would run before the timer starts.
+            harmony.Patch(method, prefix: new HarmonyMethod(typeof(MethodTimer), nameof(Prefix)) { priority = Priority.First },
+                postfix: new HarmonyMethod(typeof(MethodTimer), nameof(Postfix)) { priority = Priority.Last });
         }
 
         private static void Prefix(out long __state) => __state = Stopwatch.GetTimestamp();

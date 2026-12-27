@@ -7,7 +7,7 @@ using UnityEngine;
 
 namespace ParticleFleetTurbo
 {
-    [BepInPlugin("petru.particlefleet.turbo", "Particle Fleet Turbo", "0.7.0")]
+    [BepInPlugin("petru.particlefleet.turbo", "Particle Fleet Turbo", "0.8.0")]
     public class Plugin : BaseUnityPlugin
     {
         private ConfigEntry<bool> turboEnabled;
@@ -30,6 +30,7 @@ namespace ParticleFleetTurbo
         private ConfigEntry<bool> showRangeCircles;
         private ConfigEntry<int> collectPickupsAtTick;
         private ConfigEntry<int> fakePickupEveryTicks;
+        private ConfigEntry<bool> trial;
         private ConfigEntry<string> autoRunSave;
         private ConfigEntry<string> dataDir;
         private bool autoRunStarted;
@@ -52,6 +53,7 @@ namespace ParticleFleetTurbo
             verifyFastPaths = Config.Bind("SelfTest", "VerifyFastPaths", false, "Developer tool: also run the engine's own code next to each fast path and count calls where the results differ (slow).");
             showRangeCircles = Config.Bind("SelfTest", "ShowRangeCircles", false, "Developer tool: keep every ship's range circles visible during self-test runs, as if selected (hidden circles aren't rebuilt).");
             collectPickupsAtTick = Config.Bind("SelfTest", "CollectPickupsAtTick", 0, "Developer tool: at this tick of each self-test run, collect every pickup on the map (0 = never).");
+            trial = Config.Bind("SelfTest", "Trial", false, "Developer tool: turn the fast paths in Trial.cs on and off at random every tick; tools/trial.py reads the run's frame log.");
             fakePickupEveryTicks = Config.Bind("SelfTest", "FakePickupEveryTicks", 0, "Developer tool: every this many ticks of a self-test run, do what collecting a pickup does: dialogue, effect, sound, event (0 = never).");
             autoRunSave = Config.Bind("SelfTest", "AutoRunSave", "",
                 "Developer tool: path of a save to self-test automatically from the main menu; the game quits when done.");
@@ -101,6 +103,7 @@ namespace ParticleFleetTurbo
             HullTextureCachePatch.Verify = verifyFastPaths.Value;
             SelfTest.ShowRangeCircles = showRangeCircles.Value;
             SelfTest.CollectPickupsAtTick = collectPickupsAtTick.Value;
+            Trial.Running = trial.Value;
             SelfTest.FakePickupEveryTicks = fakePickupEveryTicks.Value;
             SkipDialoguePatch.Enabled = skipDialogue.Value;
             var harmony = new Harmony("petru.particlefleet.turbo");

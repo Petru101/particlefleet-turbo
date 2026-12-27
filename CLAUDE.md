@@ -8,27 +8,8 @@ The simulation does one tick per rendered frame at a 30 fps target (`GameSpace.U
 any frame over ~33 ms makes the whole game run in slow motion. Map #1402 showed the cause: per-frame
 `GetCoresWithVar` (engine scans every active `CrplCore` and allocates a HashSet per call) and redundant
 `SetImage*` calls across ~170 script units. Patching the map's scripts made it ~2x faster.
-Map #1494 (no scripts, 16 player ships with 230 particle-beam "space" modules, spreading mire) was engine-bound:
-`SpaceModule.FindNearestEnemy` (every module scans ~2800 cells every tick) and full land-mesh re-uploads.
-Map #1163 (~180 land omnis with lathes, spreading mire) felt like "a second lost every 10 s": not freezes but most
-frames 34-50 ms. Cost was the omnis' per-tick target searches, which almost always find nothing.
-Map #955 (mire spreading everywhere) ran at ~60% speed: land/plasma mesh writes, ~1.7 ms each in Unity 5.3
-(see notes/mesh-uploads.md).
-Map #1276 (16 big ships, ~1100 modules, 134 land omnis, 2500 particles) has no single hot spot: 92-106 ms off,
-55 ms with 0.4.0, ~47 ms now. Left: lathe beam drawing (`LatheLineManager.SetPositions` restarts two particle
-systems every call, 2.6 ms; skipping that would change the look), land redraws, hull updates, particles.
-Map #504 (24 ships, 108 land omnis, 5000 particles + 8200 bonds) is 51 ms with 0.5.0 (72 off) and nothing
-safe is left that pays: particle physics (~11 ms) is bound by scattered memory reads, not code (see Tried and dropped).
-Map #1990 (ships, otherwise near full speed) "kept doing tiny freezes": garbage collections, ~40 ms every 6 s, driven by
-533 KB of garbage per frame. Near the 33 ms budget a GC pause is a visible hitch even though the average looks fine.
-Map #1969 (a won save, kept playing, 231 land omnis: the player raised the omni limit with Ferret) is 66 ms off, ~40 ms on
-headless (48-60 ms in real play, more of it drawing). Left: omni beam restarts (~4 ms, native Play), shell spawning
-(~4 ms, Instantiate), struc building; the structure searches themselves are 0.2 ms.
-Map #743 froze 150-680 ms several times every 10 s: each ship spawner spawn painted the new ship's bump texture pixel by
-pixel (`ShipPlan.GetBaseHeightTexture`, 100-500 ms for its big custom hulls). See `ShipFastPaths.cs` below.
-Map #343 (79 ships, ~1100 modules, 2500 particles) is 94 ms off, 58-65 ms on, spread out: particles ~8 ms, module
-placement ~3, energy mines 3.3 (pack path search 1.4), omnis 3, hulls 2.6; ~16 ms per frame is Unity drawing (MonoBehaviour
-Update/LateUpdate scripts total only ~3 ms).
+Other maps are engine-bound, each in its own way: `notes/maps.md` has what was slow on every map looked at, how much
+was gained and what is left.
 
 ## Optimizations (all behind `Turbo.Enabled`, toggled live with F10)
 - `CoresWithVarCache.cs` — caches `GetCrplCoreHoldersWithVar` per (var name, value). Invalidated per name by
@@ -42,10 +23,17 @@ Update/LateUpdate scripts total only ~3 ms).
   scan order (first cell with the lowest key; `Rank`), calling the engine's own pure cell checks; land submeshes
   upload only the vertex arrays a `SetQuadNEW`/`UpdateNormalTexture` call actually changed (mire = colors only);
   plasma submeshes likewise; and during the per-frame refresh each chunk uploads only on its own staggered turn
-  every `[Turbo] MeshUpdateInterval` frames (default 6; only the picture lags). `Struc.GetNearestStruc` / `Land.GetNearestCoveredLand`: same 3x3-block walk, but the
-  empty-block test is inline and only occupied blocks call the engine's per-block method (reverse patch).
+  every `[Turbo] MeshUpdateInterval` frames (default 6; only the picture lags). `Struc.GetNearestStruc` / `Land.GetNearestCoveredLand`: 3x3 blocks in
+  rings outwards from the start, stopping when a ring can't hold anything nearer, ties broken by the engine's walk order;
+  searches for built structures use their own per-block count of built cells (`BuiltBlocks`; the engine's counts
+  include unbuilt ones). `LatheWeapon.FireAtUnit`: the engine's method runs only when a target is in range.
+  `Plasma.SetTerrainDecay`: only stores the number while the quad's colour stays the same (it depends on decay >= limit).
   `LatheWeapon.FireAtLandUnit`: a tight pre-scan of the pure part of its condition skips the engine's scan when
-  no cell can pass (it would return false with no side effects).
+  no cell can pass (it would return false with no side effects), itself skipped when no land unit is under construction.
+- `LightningFastPaths.cs` — `Lightning` (stunners, discharge guns, stunned units): segment corners from the direction
+  instead of nine trig calls (within 3e-7 of the engine's), same `Random.value` order (units share the generator). The
+  engine never clears `dirty`, so it rebuilt every bolt mesh every frame even while paused (#2013: 931 KB of garbage
+  a frame, a 150-240 ms GC pause every ~5 s in the pause screen; now 2 KB). Meshes are rebuilt only after a change.
 - `ShipFastPaths.cs` — `CommandModule.SetAttractionFields` uses a per-offset vector table (built on first use with
   the engine's expressions, inside a tick, so float state matches; verified cell by cell). Ship range circles
   (`ModuleRangeIndicator.RefreshModuleRangeIndicators`) are rebuilt only while visible: deferred while the
@@ -73,6 +61,8 @@ Update/LateUpdate scripts total only ~3 ms).
   Not usable as a control: the self-test unpauses the game itself when a run starts.
   Mission end doesn't depend on dialogue: with MISSION_END on, the results panel waits only until no dialogue shows
   (`deferredCompletePanel`); pickups' dialogues (`conversationAtPickup`) are shown after the item already counts.
+- Tried and dropped on #2013 (Trial): one byte per grid cell to skip empty cells in `Particle.InteractNearby`, plus an
+  inline copy of its occupied-cell code (saves identical, -1.2 ms, 95% range -3.0 to +0.5: not proven).
 - Tried and dropped (each A/B-tested by swapping DLLs, Turbo on, same run position):
   hoisting `cm.transform.position` out of `ShipPlan.UpdateHullSections` (no gain); an inline
   `Particle.InteractNearby` (same cells, skipping no-op `UpdateGrid` calls; saves identical but 0 ms gained, though
@@ -101,6 +91,10 @@ Later runs in one session are slower (+5-6 ms by run 3, heap/GC growth), so comp
 (`[SelfTest] Order`, e.g. `on,off,on`).
 
 ## Notes files
+- `notes/maps.md` — what was slow on each map looked at, numbers before and after, what is left. Read before working on a
+  map, to see whether it is a known kind of slow.
+- `notes/measuring.md` — which timing tool to trust, the Trial mode, and what distorts results. Read before profiling
+  or claiming a gain.
 - `notes/mesh-uploads.md` — why land/plasma mesh writes are slow, what was ruled out, the interval results.
 
 ## Layout
@@ -136,6 +130,7 @@ Saves made after winning load onto the results panel (paused); the self-test pre
 ## Build / install
 The game is at `/run/media/Petru/Games/SteamLibrary/steamapps/common/Particle Fleet Emergence` (prefix in
 `../../compatdata/422900`); pass it as `-p:GameDir=...` (the csproj default path doesn't exist here).
+`packaging/package.sh` takes it as the environment variable `GameDir`.
 `dotnet build src/ParticleFleetTurbo -c Release`, copy `bin/Release/ParticleFleetTurbo.dll` to
 `<game>/BepInEx/plugins/`. Profiler reports go to `<game>/BepInEx/LogOutput.log` every 10 s; F9 toggles overlay,
 F10 toggles Turbo, F11 runs the self-test. Developer options in `[SelfTest]`: `AutoRunSave` (self-test a save
@@ -189,8 +184,8 @@ cloud-synced Documents).
 - License: MIT (chosen so map makers and other modders can reuse the code freely).
 - Published: GitHub Petru101/particlefleet-turbo, releases v0.1.0 (scripts), v0.2.0 (engine fast paths), v0.3.0
   (omni searches, plasma uploads), v0.4.0 (staggered mesh redraws), v0.5.0
-  (attraction field table, deferred range circles), v0.6.0 (less garbage, faster visible range circles) and v0.7.0
-  (shared hull textures, skip-dialogue setting; each release zip
+  (attraction field table, deferred range circles), v0.6.0 (less garbage, faster visible range circles), v0.7.0
+  (shared hull textures, skip-dialogue setting) and v0.8.0 (lightning, omni target checks, plasma decay; each release zip
   was tested on a fresh hidden game copy: loads, 0 missing scripts, self-test off = on), and a Steam discussions post
   (by the user). Knuckle Cracker forum: the user has an account; post in "Map Makers, Ship Builders, and
   Coders" (draft in drafts/, git-ignored).
